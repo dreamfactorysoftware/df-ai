@@ -165,7 +165,7 @@ class AiConnectionConfig extends BaseServiceConfigModel
 
             case 'rate_limit_rpm':
                 $schema['label'] = 'Rate limit (requests per minute)';
-                $schema['description'] = 'Per-user cap on requests per minute through this connection. Stops a single user from blowing through your provider quota. 0 or blank = unlimited.';
+                $schema['description'] = 'Cap on requests per minute through this connection, shared by all callers. Protects your provider quota from bursts. 0 or blank = unlimited.';
                 break;
 
             case 'system_prompt':

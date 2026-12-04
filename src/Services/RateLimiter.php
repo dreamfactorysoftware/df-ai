@@ -10,11 +10,16 @@ use Illuminate\Support\Facades\Cache;
 /**
  * Per-service rate limiting for AI requests using Laravel's Cache.
  *
- * Configured via the service's `rate_limit_per_minute` config value.
- * A value of 0 (default) means unlimited.
+ * Configured via the connection's `rate_limit_rpm` config value (the
+ * ai_connection_config column the admin UI edits). The counter is per
+ * connection: every caller of the service shares it. A value of 0 or
+ * blank (default) means unlimited.
  */
 class RateLimiter
 {
+    /** The AiConnectionConfig column that holds the per-minute limit. */
+    public const CONFIG_KEY = 'rate_limit_rpm';
+
     /**
      * Check the rate limit for a service and throw if exceeded.
      *
@@ -70,8 +75,15 @@ class RateLimiter
             return 0;
         }
 
-        $config = $service->getConfig();
+        return self::limitFromConfig((array) $service->getConfig());
+    }
 
-        return (int) ($config['rate_limit_per_minute'] ?? 0);
+    /**
+     * Read the per-minute limit out of a connection's config array.
+     * Missing or null values mean unlimited (0).
+     */
+    public static function limitFromConfig(array $config): int
+    {
+        return (int) ($config[self::CONFIG_KEY] ?? 0);
     }
 }
