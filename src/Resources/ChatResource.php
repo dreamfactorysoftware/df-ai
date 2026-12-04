@@ -179,7 +179,7 @@ class ChatResource extends BaseRestResource
         $service = $this->getService();
         $provider = $service->getProvider();
 
-        RateLimiter::check($service->getServiceId(), $provider->getProviderName());
+        RateLimiter::enforce($service->getServiceId(), $provider->getProviderName());
 
         // Pre-call budget check. Refuses with HTTP 429 when any matching
         // hard-stop budget is at or above its cap.

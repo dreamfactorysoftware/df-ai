@@ -52,7 +52,7 @@ class StubProviderForDataChatTest extends BaseAiProvider
  * Two concerns covered:
  *
  *   1. Rate limiter wired into handlePOST() — DataChat must not skip the
- *      RateLimiter::check() call that every other AI endpoint performs.
+ *      RateLimiter::enforce() call that every other AI endpoint performs.
  *
  *   2. MAX_TOOL_ITERATIONS driven by config('ai.data_chat.max_iterations')
  *      rather than a lone hardcoded constant. The constant is now only the
@@ -74,7 +74,7 @@ class DataChatRateLimitTest extends TestCase
     }
 
     // ─────────────────────────────────────────────────────────────────────────
-    // Fix #1 — RateLimiter::check() presence
+    // Fix #1 — RateLimiter::enforce() presence
     // ─────────────────────────────────────────────────────────────────────────
 
     /**
@@ -90,7 +90,7 @@ class DataChatRateLimitTest extends TestCase
     }
 
     /**
-     * handlePOST() must contain a RateLimiter::check() call.
+     * handlePOST() must contain a RateLimiter::enforce() call.
      */
     public function testHandlePostContainsRateLimiterCheck(): void
     {
@@ -100,9 +100,9 @@ class DataChatRateLimitTest extends TestCase
         $handlePostBody = substr($this->source, $handlePostStart);
 
         $this->assertStringContainsString(
-            'RateLimiter::check(',
+            'RateLimiter::enforce(',
             $handlePostBody,
-            'RateLimiter::check() call is missing from DataChatResource::handlePOST().'
+            'RateLimiter::enforce() call is missing from DataChatResource::handlePOST().'
         );
     }
 
@@ -117,16 +117,16 @@ class DataChatRateLimitTest extends TestCase
 
         $handlePostBody = substr($this->source, $handlePostStart);
 
-        $rateLimiterPos = strpos($handlePostBody, 'RateLimiter::check(');
+        $rateLimiterPos = strpos($handlePostBody, 'RateLimiter::enforce(');
         $agenticLoopPos = strpos($handlePostBody, 'runAgenticLoop(');
 
-        $this->assertNotFalse($rateLimiterPos, 'RateLimiter::check() not found in handlePOST() body.');
+        $this->assertNotFalse($rateLimiterPos, 'RateLimiter::enforce() not found in handlePOST() body.');
         $this->assertNotFalse($agenticLoopPos, 'runAgenticLoop() call not found in handlePOST() body.');
 
         $this->assertLessThan(
             $agenticLoopPos,
             $rateLimiterPos,
-            'RateLimiter::check() must appear before runAgenticLoop() in handlePOST().'
+            'RateLimiter::enforce() must appear before runAgenticLoop() in handlePOST().'
         );
     }
 

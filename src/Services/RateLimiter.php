@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace DreamFactory\Core\AI\Services;
 
 use DreamFactory\Core\AI\Exceptions\AiProviderException;
+use DreamFactory\Core\Exceptions\TooManyRequestsException;
 use Illuminate\Support\Facades\Cache;
 
 /**
@@ -44,6 +45,25 @@ class RateLimiter
             Cache::put($key, 1, 60);
         } else {
             Cache::increment($key);
+        }
+    }
+
+    /**
+     * REST entry point: check the limit and refuse with HTTP 429.
+     *
+     * check() throws an AiProviderException, which DF's REST error handler
+     * does not know and answers with HTTP 500. The service resources call
+     * this instead; the OpenAI-compatible controller keeps calling check()
+     * because it shapes its own error body. Mirrors BudgetEnforcer::enforce().
+     *
+     * @throws TooManyRequestsException
+     */
+    public static function enforce(int $serviceId, string $providerName): void
+    {
+        try {
+            self::check($serviceId, $providerName);
+        } catch (AiProviderException $e) {
+            throw new TooManyRequestsException($e->getMessage());
         }
     }
 

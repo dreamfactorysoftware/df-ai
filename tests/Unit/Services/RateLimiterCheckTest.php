@@ -6,6 +6,7 @@ namespace DreamFactory\Core\AI\Tests\Unit\Services;
 
 use DreamFactory\Core\AI\Exceptions\AiProviderException;
 use DreamFactory\Core\AI\Services\RateLimiter;
+use DreamFactory\Core\Exceptions\TooManyRequestsException;
 use Illuminate\Cache\ArrayStore;
 use Illuminate\Cache\Repository;
 use Illuminate\Container\Container;
@@ -86,6 +87,31 @@ class RateLimiterCheckTest extends TestCase
             RateLimiter::check(11, 'openai');
         }
         $this->addToAssertionCount(1);
+    }
+
+    public function testEnforceRefusesWithHttp429(): void
+    {
+        // DF answers an unknown exception type with HTTP 500; the REST
+        // resources need a RestException carrying 429.
+        RateLimiterServiceManagerStub::$configs[11] = ['rate_limit_rpm' => 1];
+
+        RateLimiter::enforce(11, 'openai');
+        try {
+            RateLimiter::enforce(11, 'openai');
+            $this->fail('The second call in the minute must be refused.');
+        } catch (TooManyRequestsException $e) {
+            $this->assertSame(429, $e->getStatusCode());
+            $this->assertStringContainsString('rate limited', $e->getMessage());
+        }
+    }
+
+    public function testServiceResourcesUseEnforce(): void
+    {
+        foreach (['Chat', 'Completion', 'DataChat', 'Embeddings'] as $name) {
+            $source = file_get_contents(__DIR__ . "/../../../src/Resources/{$name}Resource.php");
+            $this->assertStringContainsString('RateLimiter::enforce(', $source, "{$name}Resource");
+            $this->assertStringNotContainsString('RateLimiter::check(', $source, "{$name}Resource");
+        }
     }
 }
 
