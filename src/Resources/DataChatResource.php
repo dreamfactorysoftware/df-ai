@@ -147,7 +147,7 @@ class DataChatResource extends BaseRestResource
         // Throttle BEFORE the agentic loop fans out — each request can issue
         // up to DEFAULT_MAX_TOOL_ITERATIONS provider calls, so an unthrottled burst
         // amplifies provider cost.
-        RateLimiter::check($service->getServiceId(), $provider->getProviderName());
+        RateLimiter::enforce($service->getServiceId(), $provider->getProviderName());
         // Checked again before each further provider call in the loop.
         BudgetEnforcer::enforce($service->getServiceId());
 

@@ -155,7 +155,7 @@ class CompletionResource extends BaseRestResource
         $service = $this->getService();
         $provider = $service->getProvider();
 
-        RateLimiter::check($service->getServiceId(), $provider->getProviderName());
+        RateLimiter::enforce($service->getServiceId(), $provider->getProviderName());
         BudgetEnforcer::enforce($service->getServiceId());
 
         if (!empty($payload['stream'])) {

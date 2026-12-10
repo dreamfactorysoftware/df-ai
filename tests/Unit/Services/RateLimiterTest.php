@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace DreamFactory\Core\AI\Tests\Unit\Services;
 
+use DreamFactory\Core\AI\Models\AiConnectionConfig;
 use DreamFactory\Core\AI\Services\RateLimiter;
 use PHPUnit\Framework\TestCase;
 
@@ -54,5 +55,26 @@ class RateLimiterTest extends TestCase
         $this->assertTrue(RateLimiter::shouldAllow(0, 1));
         // Counter incremented to 1: next call must be rejected.
         $this->assertFalse(RateLimiter::shouldAllow(1, 1));
+    }
+    public function testLimitIsReadFromTheRateLimitRpmColumn(): void
+    {
+        // Regression: the limiter used to read `rate_limit_per_minute`, a key
+        // no config ever had, so every connection was silently unlimited.
+        $this->assertSame(2, RateLimiter::limitFromConfig(['rate_limit_rpm' => 2]));
+        $this->assertSame(0, RateLimiter::limitFromConfig(['rate_limit_per_minute' => 2]));
+    }
+
+    public function testMissingOrNullLimitMeansUnlimited(): void
+    {
+        $this->assertSame(0, RateLimiter::limitFromConfig([]));
+        $this->assertSame(0, RateLimiter::limitFromConfig(['rate_limit_rpm' => null]));
+    }
+
+    public function testConfigKeyIsAFillableConnectionColumn(): void
+    {
+        // Ties the limiter to the model so the two names cannot drift apart again.
+        $fillable = (new \ReflectionClass(AiConnectionConfig::class))
+            ->getDefaultProperties()['fillable'];
+        $this->assertContains(RateLimiter::CONFIG_KEY, $fillable);
     }
 }
