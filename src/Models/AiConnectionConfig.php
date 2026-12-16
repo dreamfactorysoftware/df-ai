@@ -2,6 +2,7 @@
 
 namespace DreamFactory\Core\AI\Models;
 
+use DreamFactory\Core\Exceptions\BadRequestException;
 use DreamFactory\Core\Models\BaseServiceConfigModel;
 
 class AiConnectionConfig extends BaseServiceConfigModel
@@ -29,6 +30,15 @@ class AiConnectionConfig extends BaseServiceConfigModel
         'cost_per_1k_output',
         'model_rates',
         'monthly_budget_usd',
+        'prompt_logging_enabled',
+        'prompt_redact_pii',
+        'prompt_redaction_rules',
+        'prompt_log_retention_days',
+        'audit_webhook_url',
+        'audit_webhook_format',
+        'audit_webhook_auth_header',
+        'audit_file_sink_enabled',
+        'fallback_service_ids',
     ];
 
     protected $casts = [
@@ -41,11 +51,22 @@ class AiConnectionConfig extends BaseServiceConfigModel
         'cost_per_1k_input'  => 'float',
         'cost_per_1k_output' => 'float',
         'monthly_budget_usd' => 'float',
+        'prompt_logging_enabled'    => 'boolean',
+        'prompt_redact_pii'         => 'boolean',
+        'prompt_log_retention_days' => 'integer',
+        'audit_file_sink_enabled'   => 'boolean',
     ];
 
-    protected $encrypted = ['api_key', 'data_chat_api_keys'];
+    /** NOT NULL switches and the value a client that sends null for them gets. */
+    private const SWITCH_DEFAULTS = [
+        'prompt_logging_enabled'  => false,
+        'prompt_redact_pii'       => true,
+        'audit_file_sink_enabled' => false,
+    ];
 
-    protected $protected = ['api_key', 'data_chat_api_keys'];
+    protected $encrypted = ['api_key', 'data_chat_api_keys', 'audit_webhook_auth_header'];
+
+    protected $protected = ['api_key', 'data_chat_api_keys', 'audit_webhook_auth_header'];
 
     /** Known providers with default base URLs. */
     protected static array $providerUrls = [
@@ -66,6 +87,8 @@ class AiConnectionConfig extends BaseServiceConfigModel
             if (empty($model->base_url) && isset(static::$providerUrls[$model->provider])) {
                 $model->base_url = static::$providerUrls[$model->provider];
             }
+
+            $model->normalizeLoggingSettings();
 
             // Reject malformed model_rates rather than letting it silently fall
             // through to per-service flat rates at log time (which would give
@@ -93,6 +116,74 @@ class AiConnectionConfig extends BaseServiceConfigModel
                 }
             }
         });
+    }
+
+    /**
+     * Forms send null or '' for settings left blank, and JSON settings either as
+     * text or as a real array. Store what the columns hold, and refuse JSON the
+     * readers would silently ignore.
+     */
+    private function normalizeLoggingSettings(): void
+    {
+        foreach (self::SWITCH_DEFAULTS as $name => $default) {
+            if (array_key_exists($name, $this->attributes) && in_array($this->attributes[$name], [null, ''], true)) {
+                $this->attributes[$name] = $default;
+            }
+        }
+        foreach (['prompt_redaction_rules', 'prompt_log_retention_days', 'audit_webhook_url', 'audit_webhook_format', 'fallback_service_ids'] as $name) {
+            if (($this->attributes[$name] ?? null) === '') {
+                $this->attributes[$name] = null;
+            }
+        }
+        foreach (['prompt_redaction_rules', 'fallback_service_ids'] as $name) {
+            $value = $this->attributes[$name] ?? null;
+            if ($value === null) {
+                continue;
+            }
+            $decoded = is_string($value) ? json_decode($value, true) : $value;
+            if (!is_array($decoded) || !array_is_list($decoded)) {
+                throw new BadRequestException("$name must be a JSON array.");
+            }
+            if (!is_string($value)) {
+                $this->attributes[$name] = json_encode($value);
+            }
+            foreach ($decoded as $i => $item) {
+                if ($name === 'fallback_service_ids' ? !self::isWholeNumber($item, 1) : !self::isRedactionRule($item)) {
+                    throw new BadRequestException("{$name}[$i] is not valid: " . ($name === 'fallback_service_ids'
+                        ? 'use the id of an AI Connection service.'
+                        : 'use an object with a regular expression in `pattern`, delimiters included, such as "/ACCT-[0-9]+/".'));
+                }
+            }
+        }
+        $days = $this->attributes['prompt_log_retention_days'] ?? null;
+        if ($days !== null && !self::isWholeNumber($days, 0)) {
+            throw new BadRequestException('prompt_log_retention_days must be a whole number, 0 or more.');
+        }
+        $url = $this->attributes['audit_webhook_url'] ?? null;
+        if ($url !== null && !preg_match('#^https?://[^\s/]+#i', (string) $url)) {
+            throw new BadRequestException('audit_webhook_url must be an http or https URL.');
+        }
+        $format = $this->attributes['audit_webhook_format'] ?? null;
+        if ($format !== null && !in_array($format, ['ecs', 'splunk_hec', 'splunk', 'datadog'], true)) {
+            throw new BadRequestException('audit_webhook_format must be ecs, splunk_hec or datadog.');
+        }
+    }
+
+    private static function isWholeNumber(mixed $value, int $min): bool
+    {
+        return filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => $min]]) !== false;
+    }
+
+    private static function isRedactionRule(mixed $rule): bool
+    {
+        if (!is_array($rule) || !is_string($rule['pattern'] ?? null)) {
+            return false;
+        }
+        try {
+            return @preg_match($rule['pattern'], '') !== false;
+        } catch (\Throwable) { // Laravel turns the warning into an exception
+            return false;
+        }
     }
 
     protected static function prepareConfigSchemaField(array &$schema)
@@ -214,6 +305,60 @@ class AiConnectionConfig extends BaseServiceConfigModel
                 $schema['type'] = 'number';
                 $schema['label'] = 'Monthly budget (USD)';
                 $schema['description'] = 'Optional spend cap for this connection per calendar month. The Gateway dashboard projects whether you will exceed it based on the current burn rate, and warns at the top of the page when a service is on track to overshoot. Does not block requests — purely a visibility tool.';
+                break;
+
+            case 'prompt_logging_enabled':
+                $schema['label'] = 'Log prompts and responses';
+                $schema['description'] = 'Store the text of each request and response made through this connection in the prompt log. Off by default.';
+                break;
+
+            case 'prompt_redact_pii':
+                $schema['label'] = 'Redact personal data in the prompt log';
+                $schema['description'] = 'Replace social security numbers, card numbers, email addresses, phone numbers and medical record numbers before a prompt is stored. On by default.';
+                break;
+
+            case 'prompt_redaction_rules':
+                $schema['type'] = 'text';
+                $schema['label'] = 'Extra redaction rules';
+                $schema['description'] = 'Optional JSON array of patterns to redact from the prompt log, in addition to the built-in ones. Example: [{"pattern":"/ACCT-[0-9]+/","label":"ACCOUNT"}]';
+                break;
+
+            case 'prompt_log_retention_days':
+                $schema['label'] = 'Prompt log retention (days)';
+                $schema['description'] = 'Days to keep logged prompts. Blank = the server default; 0 = keep forever.';
+                break;
+
+            case 'audit_webhook_url':
+                $schema['label'] = 'Audit webhook URL';
+                $schema['description'] = 'Optional. Send an audit event for each request to this URL, for example a SIEM collector.';
+                break;
+
+            case 'audit_webhook_format':
+                $schema['type'] = 'picklist';
+                $schema['values'] = [
+                    ['label' => 'Elastic Common Schema (default)', 'name' => 'ecs'],
+                    ['label' => 'Splunk HEC',                      'name' => 'splunk_hec'],
+                    ['label' => 'Datadog',                         'name' => 'datadog'],
+                ];
+                $schema['label'] = 'Audit webhook format';
+                $schema['description'] = 'Event format the webhook receiver expects.';
+                break;
+
+            case 'audit_webhook_auth_header':
+                $schema['type'] = 'password';
+                $schema['label'] = 'Audit webhook Authorization header';
+                $schema['description'] = 'Value of the Authorization header sent to the audit webhook, e.g. "Splunk <token>". Encrypted at rest.';
+                break;
+
+            case 'audit_file_sink_enabled':
+                $schema['label'] = 'Write audit events to a file';
+                $schema['description'] = 'Append an audit event for each request to /var/log/dreamfactory/ai-audit.log (or the path set as df-ai.audit_file_sink.path), one JSON object per line. The web server user must be able to write there.';
+                break;
+
+            case 'fallback_service_ids':
+                $schema['type'] = 'text';
+                $schema['label'] = 'Fallback connections';
+                $schema['description'] = 'Optional JSON array of AI Connection service IDs to try, in order, when this provider is rate limited or unavailable. Example: [12,15]';
                 break;
         }
     }
