@@ -36,6 +36,9 @@ Each AI Connection service exposes the following REST resources:
 - Automatic base URL detection for known providers
 - Usage logging with token counts and latency tracking
 - Allowed model filtering per service
+- Optional per-connection prompt log (off by default) with redaction rules and a retention period
+- Optional per-connection audit events to a webhook (ECS, Splunk HEC or Datadog format) or a file
+- Ordered fallback to other AI Connections when a provider is rate limited or unavailable
 - OpenAPI/Swagger documentation for all endpoints
 
 ## Requirements
