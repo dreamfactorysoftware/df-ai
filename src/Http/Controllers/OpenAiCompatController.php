@@ -16,6 +16,7 @@ use DreamFactory\Core\AI\Services\RateLimiter;
 use DreamFactory\Core\AI\Utility\AuditDispatcher;
 use DreamFactory\Core\AI\Utility\OpenAiResponseFormatter;
 use DreamFactory\Core\AI\Utility\PromptLogger;
+use DreamFactory\Core\AI\Utility\RequestStatistics;
 use DreamFactory\Core\AI\Utility\UsageLogger;
 use DreamFactory\Core\Enums\ServiceRequestorTypes;
 use DreamFactory\Core\Enums\Verbs;
@@ -112,6 +113,8 @@ class OpenAiCompatController extends Controller
         try {
             Session::checkServicePermission(Verbs::POST, $serviceName);
         } catch (ForbiddenException $e) {
+            RequestStatistics::stop('access');
+
             return $this->errorResponse(403, $e->getMessage(), 'invalid_request_error', 'insufficient_permissions');
         }
 
@@ -123,12 +126,17 @@ class OpenAiCompatController extends Controller
             RateLimiter::check($serviceId, $primaryProvider->getProviderName());
             BudgetEnforcer::checkSession($serviceId);
         } catch (AiProviderException $e) {
+            RequestStatistics::stop('limit');
+
             return $this->errorResponse(
                 $e->getHttpStatus() ?: 429,
                 $e->getMessage(),
                 'rate_limit_exceeded',
             );
         }
+
+        // Request statistics: the request reached this AI Connection.
+        RequestStatistics::gatewayService($serviceId, $serviceName);
 
         // Force the physical model the alias points at, regardless of
         // what the alias was. Stops clients from bypassing the alias
@@ -160,6 +168,9 @@ class OpenAiCompatController extends Controller
         // non-throwing filter so authorized callers still see their own
         // models. Anonymous or unscoped callers get an empty list rather
         // than an enumeration of every configured model.
+        // Request statistics: a listing spans every AI Connection, so no single service is recorded.
+        RequestStatistics::gatewayReached();
+
         $data = [];
         foreach (ModelAliasResolver::listForOpenAiModels() as $model) {
             $serviceId = $model['service_id'] ?? null;

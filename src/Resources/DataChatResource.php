@@ -10,6 +10,7 @@ use DreamFactory\Core\AI\Providers\ToolDefinition;
 use DreamFactory\Core\AI\Services\BudgetAlerter;
 use DreamFactory\Core\AI\Services\BudgetEnforcer;
 use DreamFactory\Core\AI\Services\RateLimiter;
+use DreamFactory\Core\AI\Utility\RequestStatistics;
 use DreamFactory\Core\AI\Utility\UsageLogger;
 use DreamFactory\Core\Enums\ServiceTypeGroups;
 use DreamFactory\Core\Enums\VerbsMask;
@@ -425,7 +426,10 @@ class DataChatResource extends BaseRestResource
             $options['json'] = $args['parameters'] ?? [];
         }
 
-        $response = $client->request($method, $baseUrl . $uri, $options);
+        $url = $baseUrl . $uri;
+        $options['headers'] = $this->internalCallHeaders($url);
+
+        $response = $client->request($method, $url, $options);
         $body = json_decode($response->getBody()->getContents(), true);
 
         return is_array($body) ? $body : [];
@@ -572,6 +576,17 @@ PROMPT;
         }
 
         return JWTUtilities::makeJWTByUser($user->id, $user->email);
+    }
+
+    /**
+     * Request statistics: headers that mark a tool call to this server's own API as part of the current Data Chat
+     * request (trace id always; the internal-call header only for a URL on this server). Minted per call.
+     *
+     * @return array<string,string>
+     */
+    protected function internalCallHeaders(string $url): array
+    {
+        return RequestStatistics::internalCallHeaders('data_chat', $url, (int) $this->getServiceId());
     }
 
     private function createToolClient(string $sessionToken, string $apiKey): array
