@@ -5,8 +5,7 @@ declare(strict_types=1);
 namespace DreamFactory\Core\AI\Services;
 
 /**
- * Rules for the budget alert webhook, the one place this package sends a
- * request to a URL an administrator typed in.
+ * Rules for the budget alert webhook.
  *
  * Off unless df-ai.budgets.webhooks.enabled is set. When on, a URL is checked
  * when the rule is saved and again when the alert is sent:
